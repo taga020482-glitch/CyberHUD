@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <style>
+    * { margin: 0; padding: 0; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: transparent !important; }
+    canvas { display: block; width: 100%; height: 100%; }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <script>
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let W = window.innerWidth, H = window.innerHeight;
+
+    function resize() {
+      W = window.innerWidth; H = window.innerHeight;
+      canvas.width = W * dpr; canvas.height = H * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    resize();
+    window.addEventListener('resize', resize);
+
+    const themes = [
+      { main: '#00f0ff', dim: 'rgba(0, 240, 255, 0.25)', warn: '#ffaa00' },
+      { main: '#ffbe0b', dim: 'rgba(255, 190, 11, 0.25)', warn: '#ff2a55' },
+      { main: '#ff2a55', dim: 'rgba(255, 42, 85, 0.25)', warn: '#00f0ff' }
+    ];
+    let themeIdx = 0;
+    window.nextTheme = () => { themeIdx = (themeIdx + 1) % themes.length; };
+
+    let tel = { bat: 100, temp: 32.0, volt: 4.10, ram: 45, freeGb: '4.2', down: 0, up: 0, tx: 0, ty: 9.8, aud: 0 };
+    let smoothTiltX = 0, smoothTiltY = 0, smoothAud = 0;
+    let pings = [];
+
+    window.updateTelemetry = (data) => { tel = data; };
+    window.onTap = (x, y) => {
+      if (x <= 5 && y <= 5) return;
+      pings.push({ x, y, r: 4, alpha: 1.0 });
+    };
+
+    const eqBars = new Array(28).fill(0);
+function drawCornerBrackets(th) {
+      ctx.strokeStyle = th.main;
+      ctx.lineWidth = 2;
+      const m = 12, len = 26, topY = 38, botY = H - 24;
+
+      // Верхний левый угол
+      ctx.beginPath(); ctx.moveTo(m, topY + len); ctx.lineTo(m, topY); ctx.lineTo(m + len, topY); ctx.stroke();
+      // Верхний правый угол
+      ctx.beginPath(); ctx.moveTo(W - m - len, topY); ctx.lineTo(W - m, topY); ctx.lineTo(W - m, topY + len); ctx.stroke();
+      // Нижний левый угол
+      ctx.beginPath(); ctx.moveTo(m, botY - len); ctx.lineTo(m, botY); ctx.lineTo(m + len, botY); ctx.stroke();
+      // Нижний правый угол
+      ctx.beginPath(); ctx.moveTo(W - m - len, botY); ctx.lineTo(W - m, botY); ctx.lineTo(W - m, botY - len); ctx.stroke();
+
+      // Боковые шкалы-линейки
+      ctx.strokeStyle = th.dim;
+      ctx.lineWidth = 1;
+      for (let y = 120; y < H - 120; y += 18) {
+        const w = (y % 72 === 0) ? 10 : 5;
+        ctx.beginPath(); ctx.moveTo(6, y); ctx.lineTo(6 + w, y); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(W - 6, y); ctx.lineTo(W - 6 - w, y); ctx.stroke();
+      }
+    }
+
+    function drawTelemetryPanels(th) {
+      ctx.font = 'bold 10px monospace';
+      ctx.fillStyle = th.main;
+      ctx.textAlign = 'left';
+
+      // Верхняя левая панель: Батарея и температура
+      ctx.fillText(`PWR // ${tel.bat}%  [${tel.volt}V]`, 22, 54);
+      ctx.fillStyle = tel.temp > 41 ? th.warn : th.main;
+      ctx.fillText(`TMP // ${tel.temp}°C  CORE_OK`, 22, 68);
+
+      // Верхняя правая панель: RAM и Сеть
+      ctx.textAlign = 'right';
+      ctx.fillStyle = th.main;
+      ctx.fillText(`RAM // ${tel.ram}% (${tel.freeGb}G FREE)`, W - 22, 54);
+      ctx.fillText(`NET // ▼${tel.down.toFixed(0)} ▲${tel.up.toFixed(0)} KB/s`, W - 22, 68);
+
+      // Полоски прогресса под текстом
+      ctx.fillStyle = th.dim;
+      ctx.fillRect(22, 74, 110, 3);
+      ctx.fillRect(W - 132, 74, 110, 3);
+      ctx.fillStyle = th.main;
+      ctx.fillRect(22, 74, 110 * (tel.bat / 100), 3);
+      ctx.fillRect(W - 132 + 110 * (1 - tel.ram / 100), 74, 110 * (tel.ram / 100), 3);
+    }
+
+    function drawGyroReticle(th, t) {
+      const cx = W * 0.5 - smoothTiltX * 14;
+      const cy = H * 0.48 + (smoothTiltY - 6.0) * 10;
+      const r = 68;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+
+      // Внешнее вращающееся пунктирное кольцо
+      ctx.save();
+      ctx.rotate(t * 0.35);
+      ctx.strokeStyle = th.dim;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([12, 8, 3, 8]);
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      // Авиагоризонт (реагирует на наклон телефона влево/вправо)
+      ctx.save();
+      ctx.rotate(-smoothTiltX * 0.12);
+      ctx.strokeStyle = th.main;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(-42, 0); ctx.lineTo(-16, 0);
+      ctx.moveTo(16, 0); ctx.lineTo(42, 0);
+      ctx.stroke();
+
+      // Риски тангажа
+      ctx.strokeStyle = th.dim;
+      [-20, 20].forEach(offset => {
+        ctx.beginPath();
+        ctx.moveTo(-18, offset); ctx.lineTo(18, offset);
+        ctx.stroke();
+      });
+      ctx.restore();
+
+      // Центральный прицел
+      ctx.fillStyle = th.main;
+      ctx.beginPath(); ctx.arc(0, 0, 2.2, 0, Math.PI * 2); ctx.fill();
+      ctx.font = '9px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`PITCH ${(smoothTiltY * 9).toFixed(0)}° // ROLL ${(smoothTiltX * 9).toFixed(0)}°`, 0, r + 15);
+      ctx.restore();
+    }
+
+    function drawEqualizer(th, t) {
+      const baseY = H - 34;
+      const totalW = W - 64;
+      const barW = totalW / eqBars.length;
+
+      for (let i = 0; i < eqBars.length; i++) {
+        const distCenter = 1 - Math.abs(i - eqBars.length * 0.5) / (eqBars.length * 0.5);
+        const wave = Math.sin(t * 9 + i * 0.55) * 0.5 + 0.5;
+        const targetH = 3 + (smoothAud * 38 * distCenter * (0.4 + wave * 0.8)) + (wave * 3);
+        eqBars[i] += (targetH - eqBars[i]) * 0.28;
+
+        ctx.fillStyle = eqBars[i] > 24 ? th.warn : th.main;
+        ctx.fillRect(32 + i * barW + 2, baseY - eqBars[i], barW - 4, eqBars[i]);
+      }
+    }
+
+    let lastTime = performance.now();
+    function loop(now) {
+      requestAnimationFrame(loop);
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+      const t = now * 0.001;
+
+      smoothTiltX += (tel.tx - smoothTiltX) * Math.min(1, dt * 10);
+      smoothTiltY += (tel.ty - smoothTiltY) * Math.min(1, dt * 10);
+      smoothAud += (tel.aud - smoothAud) * Math.min(1, dt * 18);
+
+      ctx.clearRect(0, 0, W, H);
+      const th = themes[themeIdx];
+
+      drawCornerBrackets(th);
+      drawTelemetryPanels(th);
+      drawGyroReticle(th, t);
+      drawEqualizer(th, t);
+
+      // Радарные круги при нажатии пальцем в любую точку экрана
+      for (let i = pings.length - 1; i >= 0; i--) {
+        const p = pings[i];
+        p.r += dt * 160;
+        p.alpha -= dt * 1.4;
+        if (p.alpha <= 0) { pings.splice(i, 1); continue; }
+        ctx.strokeStyle = th.main;
+        ctx.globalAlpha = p.alpha;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
