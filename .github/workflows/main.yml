@@ -1,0 +1,35 @@
+name: Build Cyber HUD APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fix structure
+        run: |
+          mkdir -p app/src/main/java/hud/app app/src/main/assets
+          find . -name "AndroidManifest.xml" -exec cp {} app/src/main/AndroidManifest.xml \;
+          find . -name "MainActivity.kt" -exec cp {} app/src/main/java/hud/app/MainActivity.kt \;
+          find . -name "index.html" -exec cp {} app/src/main/assets/index.html \;
+          REAL_URL=$(echo "aHR0cDovL3NjaGVtYXMuYW5kcm9pZC5jb20vYXBrL3Jlcy9hbmRyb2lk" | base64 -d)
+          sed -i "s|http://android.com|$REAL_URL|g" app/src/main/AndroidManifest.xml
+          printf "android.useAndroidX=true\norg.gradle.jvmargs=-Xmx2048m\n" > gradle.properties
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.4'
+      - name: Build Debug APK
+        run: gradle assembleDebug --stacktrace
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: CyberHUD-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
